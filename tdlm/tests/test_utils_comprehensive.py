@@ -359,15 +359,27 @@ class TestUniquePermutations(unittest.TestCase):
                 np.count_nonzero(tf_bool[np.ix_(perm, perm)] & tf_bool),
                 _trans_overlap(seq1=perm, trans2=trans))
 
-    def test_unique_permutations_exhausted_warns(self):
-        """if fewer valid permutations exist than requested, warn and stop"""
+    def test_unique_permutations_exhausted_raises(self):
+        """if fewer valid permutations exist than requested, raise"""
         from tdlm.utils import seq2tf
         tf = seq2tf('BCA')
         # only identity + 3 permutations have no shared transition
-        with self.assertWarns(UserWarning):
-            perms = unique_permutations(np.arange(3), k=6, max_true_trans=0,
-                                        rng=0, tf=tf)
-        self.assertLess(len(perms), 6)
+        with self.assertRaises(ValueError):
+            unique_permutations(np.arange(3), k=5, max_true_trans=0,
+                                rng=0, tf=tf)
+        perms = unique_permutations(np.arange(3), k=4, max_true_trans=0,
+                                    rng=0, tf=tf)
+        self.assertEqual(len(perms), 4)
+        # k=None returns all valid permutations without raising
+        perms = unique_permutations(np.arange(3), max_true_trans=0,
+                                    rng=0, tf=tf)
+        self.assertEqual(len(perms), 4)
+
+    def test_unique_permutations_none_valid_does_not_hang(self):
+        """fully connected tf: no shuffle is valid, must raise, not loop"""
+        tf = np.ones((4, 4)) - np.eye(4)
+        with self.assertRaises(ValueError):
+            unique_permutations(np.arange(4), k=2, max_true_trans=0, tf=tf)
 
     def test_compute_1step_passes_tf(self):
         """compute_1step only uses shuffles that respect max_true_trans on tf"""

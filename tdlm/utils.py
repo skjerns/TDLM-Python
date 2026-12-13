@@ -10,8 +10,6 @@ import hashlib
 import math
 import numpy as np
 import pandas as pd
-import warnings
-from itertools import permutations
 
 
 def hash_array(arr, dtype=np.int64, truncate=8):
@@ -73,7 +71,8 @@ def unique_permutations(X, k=None, max_true_trans=None, rng=None, tf=None):
         1d array of elements to permute.
     k : int, optional
         number of unique permutations to return (including the
-        non-permuted version). The default is all possible permutations.
+        non-permuted version). The default is all possible permutations
+        (that fulfill `max_true_trans`).
     max_true_trans : int, optional
         maximum number of transitions a permutation may share with the true
         transitions. The default is None, i.e. no limit.
@@ -91,9 +90,13 @@ def unique_permutations(X, k=None, max_true_trans=None, rng=None, tf=None):
     Returns
     -------
     np.ndarray
-        array of shape (k, len(X)) with the unique permutations; fewer rows
-        than `k` are returned if not enough permutations pass the
-        `max_true_trans` criterion.
+        array of shape (k, len(X)) with the unique permutations.
+
+    Raises
+    ------
+    ValueError
+        if `k` is larger than the number of possible permutations, or than
+        the number of permutations that pass the `max_true_trans` criterion.
     """
     X = np.array(X).squeeze()
     assert X.ndim==1
@@ -113,62 +116,52 @@ def unique_permutations(X, k=None, max_true_trans=None, rng=None, tf=None):
 
     max_perms = math.factorial(len(uniques))
 
-    if k is None:
-        k = max_perms;  # default to computing all unique permutations
+    # k=None requests all (valid) permutations, however many there are
+    all_requested = k is None
+    if all_requested:
+        k = max_perms
 
     if  k > max_perms:
         raise ValueError(f'requested {k=} larger than all possible permutations {max_perms=}')
 
-
     # enumerate all transitions in case max_overlap is set
     trans = set(zip(X[:-1], X[1:]))
 
-    if k is None:
-        # if all permutations are requested, fastest way is to simply enumerate
-        generator = permutations(X)
-        # make sure the non-permuted version in position 0
-        uperms = [next(generator)]
-        uperms += set(permutations(X))
-        if max_true_trans:
-            uperms_filtered = []
-            for perm in uperms[1:]:
-                if _trans_overlap(seq1=perm, trans2=trans)<=max_true_trans:
-                    uperms_filtered += [perm]
+    seq = tuple(X)
+    uperms = set([seq])
 
-    # if upper bound is given, draw valid samples until we have enough
-    else:
-        seq = tuple(X)
-        uperms = set([seq])
+    # need to store the discarded items to prevent running into a loop
+    discarded = set()
 
-        # need to store the discarded items to prevent running into a loop
-        if max_true_trans is not None:
-            discarded = set()
-
-        # add permutations to the set until we reach k
-        while len(uperms) < k:
-            # stop if every permutation has been seen and too few are valid
-            if max_true_trans is not None and \
-                    len(discarded.union(uperms)) == max_perms:
-                warnings.warn(f'Fewer valid permutations {len(uperms)=} possible than {k=} requested')
+    # draw valid permutations and add them to the set until we reach k
+    while len(uperms) < k:
+        # stop if every permutation has been seen and too few are valid
+        if max_true_trans is not None and \
+                len(discarded.union(uperms)) == max_perms:
+            if all_requested:
                 break
+            raise ValueError(f'requested {k=} permutations, but only '
+                             f'{len(uperms)} permutations (including the '
+                             f'non-permuted one) have at most '
+                             f'{max_true_trans=} true transitions')
 
-            perm = tuple(rng.permutation(seq))
+        perm = tuple(rng.permutation(seq))
 
-            # only add if it contains non-true transitions
-            if max_true_trans is not None:
-                if tf is not None:
-                    overlap = _tf_overlap(perm, tf_bool)
-                else:
-                    overlap = _trans_overlap(seq1=perm, trans2=trans)
-                if overlap > max_true_trans:
-                    discarded.add(perm)
-                    continue
-            uperms.add(perm)
+        # only add if it contains non-true transitions
+        if max_true_trans is not None:
+            if tf is not None:
+                overlap = _tf_overlap(perm, tf_bool)
+            else:
+                overlap = _trans_overlap(seq1=perm, trans2=trans)
+            if overlap > max_true_trans:
+                discarded.add(perm)
+                continue
+        uperms.add(perm)
 
-        # make sure the non-permuted version in position 0
-        uperms.remove(seq)
-        all_perms = list([seq])
-        all_perms += uperms
+    # make sure the non-permuted version in position 0
+    uperms.remove(seq)
+    all_perms = list([seq])
+    all_perms += uperms
 
     return np.array(all_perms)
 
