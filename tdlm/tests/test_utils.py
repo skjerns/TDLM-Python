@@ -39,11 +39,21 @@ class TestUtils(unittest.TestCase):
                     assert _trans_overlap(X, perm)<=i
                 assert len(perms)<=120
 
+            # number of valid permutations (incl. original) for X=arange(5)
+            n_valid = {0: 54, 1: 98, 2: 116, 3: 120, 4: 120}
             for i in range(5):
+                perms = unique_permutations(X, max_true_trans=i)
+                assert len(perms)==n_valid[i]
+
+            for i in range(5):
+                if n_valid[i] < 119:
+                    with self.assertRaises(ValueError):
+                        unique_permutations(X, k=119, max_true_trans=i)
+                    continue
                 perms = unique_permutations(X, k=119, max_true_trans=i)
                 for perm in perms[1:]:
                     assert _trans_overlap(X, perm)<=i
-                assert len(perms)<=120-4+i
+                assert len(perms)==119
 
             for i in range(5):
                 perms = unique_permutations(X, k=40, max_true_trans=i)

@@ -250,9 +250,11 @@ def compute_1step(probas, tf, tb=None, n_shuf=100, min_lag=0, max_lag=50,
         The default is None.
     max_true_trans : int, optional
         Maximum number of transitions that should be be overlapping between the
-        real sequence and shuffles. E.g. if your sequence is A->B->C, the
-        permutation B->C->A would contain one overlapping transition B->C.
-        Setting max_true_trans=0 would remove this permutation from the test.
+        real transition matrix `tf` and its shuffles. E.g. if your sequence is
+        A->B->C, the permutation B->C->A would contain one overlapping
+        transition B->C. Setting max_true_trans=0 would remove this
+        permutation from the test. Overlap is counted on the non-zero entries
+        of `tf`, so it works for any ordering of the states.
         The default is None, i.e. no limit.
     rng : int or numpy.random.Generator, optional
         Seed or Generator for reproducibility.
@@ -284,7 +286,8 @@ def compute_1step(probas, tf, tb=None, n_shuf=100, min_lag=0, max_lag=50,
     n_states = probas.shape[-1]
     # unique permutations
     unique_perms = unique_permutations(np.arange(n_states), n_shuf,
-                                       max_true_trans=max_true_trans, rng=rng)
+                                       max_true_trans=max_true_trans, rng=rng,
+                                       tf=tf)
 
     n_perms = len(unique_perms)  # this might be different to requested n_shuf!
 
