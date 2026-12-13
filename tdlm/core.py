@@ -28,6 +28,12 @@ squash = lambda arr: np.ravel(arr, 'F')  # MATLAB uses Fortran style reshaping
 tdlmresult = namedtuple('TDLMResult',
                         ['forward_sequenceness', 'backward_sequenceness'])
 
+def _check_lags(min_lag, max_lag):
+    """make sure that 0 <= min_lag <= max_lag"""
+    if not 0 <= min_lag <= max_lag:
+        raise ValueError(f'need 0 <= min_lag <= max_lag, got {min_lag=} {max_lag=}')
+
+
 def _find_betas(probas: np.ndarray, n_states: int, max_lag: int, alpha_freq=None):
     """for prediction matrix X (states x time), get transitions up to max_lag.
     Similar to cross-correlation, i.e. shift rows of matrix iteratively
@@ -189,6 +195,9 @@ def signflit_test(sx, n_perms=10000, rng=None):
 
 def sequenceness_crosscorr(probas, tf, tb=None, n_shuf=1000, min_lag=0, max_lag=50,
                            alpha_freq=None, rng=None):
+    if alpha_freq is not None:
+        raise NotImplementedError('alpha_freq is not implemented for '
+                                  'sequenceness_crosscorr, use compute_1step')
 
     probas = np.array(probas)
     rng = np.random.default_rng(rng)
@@ -240,6 +249,9 @@ def compute_1step(probas, tf, tb=None, n_shuf=100, min_lag=0, max_lag=50,
         is simply set to be the transpose of tf. Default tb = tf.T
     n_shuf : int
         number of random shuffles to be done for permutation testing.
+    min_lag : int
+        minimum time lag to report. Lags below min_lag are set to NaN in
+        the output. The default is 0.
     max_lag : int
         maximum time lag to calculate. Time dimension is measured in sample
         steps of the probas time dimension.
@@ -280,6 +292,7 @@ def compute_1step(probas, tf, tb=None, n_shuf=100, min_lag=0, max_lag=50,
     assert tf.ndim==2, f'transition matrix must be 2d but is {tf.ndim=}'
     assert tf.shape[0]==tf.shape[1], f'transition matrix must be square {tf.shape=}'
     assert len(tf)==probas.shape[1], f'{len(tf)=} must be same as {probas.shape[1]}'
+    _check_lags(min_lag, max_lag)
 
     rng = np.random.default_rng(rng)
 
@@ -322,6 +335,9 @@ def compute_1step(probas, tf, tb=None, n_shuf=100, min_lag=0, max_lag=50,
         seq_fwd[i, 1:] = bbb[0, :]  # forward coeffs
         seq_bkw[i, 1:] = bbb[1, :]  # backward coeffs
 
+    # lags below min_lag are not reported
+    seq_fwd[:, :min_lag] = np.nan
+    seq_bkw[:, :min_lag] = np.nan
     return tdlmresult(seq_fwd, seq_bkw)
 
 
@@ -340,11 +356,35 @@ def compute_2step(probas, tf, tb=None, n_steps=2, n_shuf=None, min_lag=0, max_la
 
     Parameters
     ----------
+    probas : np.ndarray
+        2d matrix with predictions, shape= (timesteps, n_states)
+    tf : np.ndarray
+        forward transition matrix, 2-step transitions A->B->C are all
+        paths of length two in this matrix.
+    tb : np.ndarray, optional
+        backward transition matrix. Backward 2-step transitions are all paths
+        of length two in this matrix. The default is None, i.e. the reversed
+        2-step transitions of tf (equivalent to tb = tf.T).
+    n_steps : int
+        number of steps, only 2 is implemented.
+    n_shuf : int, optional
+        number of random shuffles to be done for permutation testing.
+        The default is None, i.e. all unique permutations.
+    min_lag : int
+        minimum time lag to report. Lags below min_lag are set to NaN in
+        the output. The default is 0.
+    max_lag : int
+        maximum time lag to calculate. The default is 50.
+    alpha_freq : None
+        not implemented for compute_2step, must be None.
     rng : int or numpy.random.Generator, optional
         Seed or Generator for reproducibility.
     """
     rng = np.random.default_rng(rng)
     assert n_steps==2, " >2 steps is not implemented yet"
+    if alpha_freq is not None:
+        raise NotImplementedError('alpha_freq is not implemented for compute_2step')
+    _check_lags(min_lag, max_lag)
 
     # seq = tf2seq(tf)
     n_states = probas.shape[-1]
@@ -365,9 +405,21 @@ def compute_2step(probas, tf, tb=None, n_steps=2, n_shuf=None, min_lag=0, max_la
             tf_x2 += [x2]
             tf_y  += [y]
 
-    tr_y = tf_x1
-    tr_x2 = tf_x2
-    tr_x1 = tf_y
+    if tb is None:
+        # backward transitions are the reversed forward transitions
+        tr_y = tf_x1
+        tr_x2 = tf_x2
+        tr_x1 = tf_y
+    else:
+        # backward transitions are all paths of length two in tb
+        tr_y = []
+        tr_x2 = []
+        tr_x1 = []
+        for x1, x2 in zip(*np.where(tb)):
+            for y in np.where(tb[x2, :])[0]:
+                tr_x1 += [x1]
+                tr_x2 += [x2]
+                tr_y  += [y]
 
     tf2 = zeros(len(tf_y), n_states);
     tf_auto = zeros(len(tf_y), n_states);
@@ -408,11 +460,11 @@ def compute_2step(probas, tf, tb=None, n_steps=2, n_shuf=None, min_lag=0, max_la
 
         for state in range(len(tf_y)):
             x_fwd = x_matrix[:, :, tf_x2[state]]
-            x_bkw = x_matrix[:, :, tr_x2[state]]
-
             temp_f = pinv(np.hstack([x_fwd, np.ones((len(x_fwd), 1))])) @ y
             beta_f[lag, state, :] = temp_f[tf_x1[state], :]
 
+        for state in range(len(tr_y)):
+            x_bkw = x_matrix[:, :, tr_x2[state]]
             temp_b = pinv(np.hstack([x_bkw, np.ones((len(x_bkw), 1))])) @ y
             beta_b[lag, state, :] = temp_b[tr_x1[state], :]
 
@@ -446,6 +498,10 @@ def compute_2step(probas, tf, tb=None, n_steps=2, n_shuf=None, min_lag=0, max_la
             squash(const_r)[:, None]
         ])) @ beta_b.T
         seq_bkw[shuffle_idx, 1:] = cc[0, :]
+
+    # lags below min_lag are not reported
+    seq_fwd[:, :min_lag] = np.nan
+    seq_bkw[:, :min_lag] = np.nan
     return tdlmresult(seq_fwd, seq_bkw)
 
 
