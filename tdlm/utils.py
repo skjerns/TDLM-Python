@@ -50,16 +50,6 @@ def _trans_overlap(seq1=None, seq2=None, trans1=None, trans2=None):
     return len(trans1.intersection(trans2))
 
 
-def _tf_overlap(perm, tf_bool):
-    """
-    count how many transitions of the boolean transition matrix `tf_bool`
-    are still present after permuting its states with `perm`, i.e. the number
-    of shared non-zero entries of tf[perm][:, perm] and tf
-    """
-    perm = np.asarray(perm)
-    return int(np.count_nonzero(tf_bool[np.ix_(perm, perm)] & tf_bool))
-
-
 def unique_permutations(X, k=None, max_true_trans=None, rng=None, tf=None):
     """
     Draw `k` unique permutations of `X`. The non-permuted `X` is always
@@ -150,7 +140,8 @@ def unique_permutations(X, k=None, max_true_trans=None, rng=None, tf=None):
         # only add if it contains non-true transitions
         if max_true_trans is not None:
             if tf is not None:
-                overlap = _tf_overlap(perm, tf_bool)
+                # shared non-zero entries of tf[perm][:, perm] and tf
+                overlap = np.count_nonzero(tf_bool[np.ix_(perm, perm)] & tf_bool)
             else:
                 overlap = _trans_overlap(seq1=perm, trans2=trans)
             if overlap > max_true_trans:
