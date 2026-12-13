@@ -331,6 +331,57 @@ class TestUniquePermutations(unittest.TestCase):
             overlap = _trans_overlap(seq1=perm, trans2=original_trans)
             self.assertEqual(overlap, 0)
 
+    def test_unique_permutations_max_true_trans_tf(self):
+        """max_true_trans with tf counts overlap on the permuted matrix (#12)"""
+        from tdlm.utils import seq2tf
+        tf = seq2tf('BDAC')  # states not in sequence order
+        tf_bool = tf > 0
+        for max_true_trans in [0, 1]:
+            perms = unique_permutations(np.arange(4), k=6, rng=0, tf=tf,
+                                        max_true_trans=max_true_trans)
+            self.assertEqual(len(perms), 6)
+            np.testing.assert_array_equal(perms[0], np.arange(4))
+            for perm in perms[1:]:
+                overlap = np.count_nonzero(tf_bool[np.ix_(perm, perm)] & tf_bool)
+                self.assertLessEqual(overlap, max_true_trans)
+
+    def test_unique_permutations_tf_ordered_matches_default(self):
+        """for an ordered sequence, tf-based and sequence-based overlap agree"""
+        from tdlm.utils import seq2tf
+        from itertools import permutations
+        X = np.arange(5)
+        tf = seq2tf('ABCDE')
+        tf_bool = tf > 0
+        trans = set(zip(X[:-1], X[1:]))
+        for perm in permutations(X):
+            perm = np.array(perm)
+            self.assertEqual(
+                np.count_nonzero(tf_bool[np.ix_(perm, perm)] & tf_bool),
+                _trans_overlap(seq1=perm, trans2=trans))
+
+    def test_unique_permutations_exhausted_warns(self):
+        """if fewer valid permutations exist than requested, warn and stop"""
+        from tdlm.utils import seq2tf
+        tf = seq2tf('BCA')
+        # only identity + 3 permutations have no shared transition
+        with self.assertWarns(UserWarning):
+            perms = unique_permutations(np.arange(3), k=6, max_true_trans=0,
+                                        rng=0, tf=tf)
+        self.assertLess(len(perms), 6)
+
+    def test_compute_1step_passes_tf(self):
+        """compute_1step only uses shuffles that respect max_true_trans on tf"""
+        from unittest.mock import patch
+        from tdlm import core
+        from tdlm.utils import seq2tf
+        tf = seq2tf('BDAC')
+        probas = np.random.default_rng(0).random((200, 4))
+        with patch.object(core, 'unique_permutations',
+                          wraps=core.unique_permutations) as up:
+            core.compute_1step(probas, tf, n_shuf=6, max_lag=5,
+                               max_true_trans=0, rng=0)
+        self.assertIs(up.call_args.kwargs['tf'], tf)
+
     def test_unique_permutations_reproducible_with_rng(self):
         """Test reproducibility with rng parameter"""
         X = np.arange(5)

@@ -52,11 +52,60 @@ def _trans_overlap(seq1=None, seq2=None, trans1=None, trans2=None):
     return len(trans1.intersection(trans2))
 
 
-def unique_permutations(X, k=None, max_true_trans=None, rng=None):
-    """"""
+def _tf_overlap(perm, tf_bool):
+    """
+    count how many transitions of the boolean transition matrix `tf_bool`
+    are still present after permuting its states with `perm`, i.e. the number
+    of shared non-zero entries of tf[perm][:, perm] and tf
+    """
+    perm = np.asarray(perm)
+    return int(np.count_nonzero(tf_bool[np.ix_(perm, perm)] & tf_bool))
+
+
+def unique_permutations(X, k=None, max_true_trans=None, rng=None, tf=None):
+    """
+    Draw `k` unique permutations of `X`. The non-permuted `X` is always
+    returned in the first row.
+
+    Parameters
+    ----------
+    X : array-like
+        1d array of elements to permute.
+    k : int, optional
+        number of unique permutations to return (including the
+        non-permuted version). The default is all possible permutations.
+    max_true_trans : int, optional
+        maximum number of transitions a permutation may share with the true
+        transitions. The default is None, i.e. no limit.
+    rng : int or numpy.random.Generator, optional
+        Seed or Generator for reproducibility.
+    tf : np.ndarray, optional
+        transition matrix defining the true transitions for `max_true_trans`.
+        If given, the elements of each permutation are used as state indices,
+        and the overlap is the number of transitions shared between
+        tf[perm][:, perm] and tf. This is the permuted matrix that is used
+        in the sequenceness computation. If None, the true transitions are
+        taken as the consecutive elements of X, i.e. X[0]->X[1]->...->X[-1],
+        and the overlap is counted on consecutive elements of the permutation.
+
+    Returns
+    -------
+    np.ndarray
+        array of shape (k, len(X)) with the unique permutations; fewer rows
+        than `k` are returned if not enough permutations pass the
+        `max_true_trans` criterion.
+    """
     X = np.array(X).squeeze()
     assert X.ndim==1
     assert len(X) > 1
+
+    if tf is not None:
+        tf = np.asarray(tf)
+        assert tf.shape == (len(X), len(X)), \
+            f'tf must be of shape {(len(X), len(X))} but is {tf.shape=}'
+        assert np.issubdtype(X.dtype, np.integer) and X.min() >= 0 and X.max() < len(tf), \
+            'if tf is given, X must contain the state indices 0..n_states-1'
+        tf_bool = tf != 0
 
     rng = np.random.default_rng(rng)
 
@@ -97,16 +146,23 @@ def unique_permutations(X, k=None, max_true_trans=None, rng=None):
 
         # add permutations to the set until we reach k
         while len(uperms) < k:
+            # stop if every permutation has been seen and too few are valid
+            if max_true_trans is not None and \
+                    len(discarded.union(uperms)) == max_perms:
+                warnings.warn(f'Fewer valid permutations {len(uperms)=} possible than {k=} requested')
+                break
+
             perm = tuple(rng.permutation(seq))
 
             # only add if it contains non-true transitions
             if max_true_trans is not None:
-                if _trans_overlap(seq1=perm, trans2=trans)>max_true_trans:
+                if tf is not None:
+                    overlap = _tf_overlap(perm, tf_bool)
+                else:
+                    overlap = _trans_overlap(seq1=perm, trans2=trans)
+                if overlap > max_true_trans:
                     discarded.add(perm)
                     continue
-                if (len(discarded.union(uperms))) == max_perms:
-                    warnings.warn(f'Fewer valid permutations {len(uperms)=} possible than {k=} requested')
-                    break
             uperms.add(perm)
 
         # make sure the non-permuted version in position 0
